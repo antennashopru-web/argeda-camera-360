@@ -1,0 +1,31 @@
+name: Publish signed APK
+
+# Подписанные APK собираются и подписываются вне GitHub и кладутся сюда в releases/.
+# Для каждого ARGEDA-Camera360-vX.Y.apk без релиза создаётся релиз vX.Y на текущем main.
+on:
+  push:
+    branches: [apk-releases]
+    paths: ["releases/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Создать недостающие релизы
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          for apk in releases/ARGEDA-Camera360-v*.apk; do
+            ver=$(basename "$apk" .apk); ver=${ver#ARGEDA-Camera360-}
+            if gh release view "$ver" >/dev/null 2>&1; then echo "$ver уже опубликован"; continue; fi
+            notes="releases/$ver.md"
+            if [ -f "$notes" ]; then nflag=(--notes-file "$notes"); else nflag=(--notes "ARGEDA Камера 360 $ver"); fi
+            gh release create "$ver" "$apk" --target main --title "ARGEDA Камера 360 $ver" "${nflag[@]}" --latest
+          done
