@@ -25,22 +25,47 @@ import kotlin.math.sin
 class PanoGLView(context: Context, file: File) : GLSurfaceView(context) {
     private val renderer = PanoRenderer(file)
 
+    /** Вызывается (в UI-потоке) при каждом изменении направления взгляда или зума. */
+    var onViewChanged: ((yaw: Float, lookPitch: Float, fov: Float) -> Unit)? = null
+
+    val yaw get() = renderer.yaw
+    val lookPitch get() = -renderer.pitch
+    val fov get() = renderer.fov
+
+    private fun notifyView() = onViewChanged?.invoke(renderer.yaw, -renderer.pitch, renderer.fov)
+
+    /** Повернуть взгляд. yaw — вправо от центра панорамы, градусы; lookPitch — вверх, градусы. */
+    fun setView(yaw: Float, lookPitch: Float, fov: Float = renderer.fov) {
+        renderer.yaw = normYaw(yaw)
+        renderer.pitch = (-lookPitch).coerceIn(-89f, 89f)
+        renderer.fov = fov.coerceIn(30f, 110f)
+        notifyView()
+    }
+
+    /** Сменить панораму без пересоздания экрана. */
+    fun setFile(f: File) {
+        queueEvent { renderer.reload(f) }
+    }
+
     private val scale = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
             renderer.fov = (renderer.fov / d.scaleFactor).coerceIn(30f, 110f)
+            notifyView()
             return true
         }
     })
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             val k = renderer.fov / height.coerceAtLeast(1)
-            renderer.yaw += dx * k
+            renderer.yaw = normYaw(renderer.yaw + dx * k)
             renderer.pitch = (renderer.pitch + dy * k).coerceIn(-89f, 89f)
+            notifyView()
             return true
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
             renderer.yaw = 0f; renderer.pitch = 0f; renderer.fov = 75f
+            notifyView()
             return true
         }
     })
@@ -58,7 +83,20 @@ class PanoGLView(context: Context, file: File) : GLSurfaceView(context) {
     }
 }
 
-private class PanoRenderer(private val file: File) : GLSurfaceView.Renderer {
+private fun normYaw(y: Float): Float {
+    var v = y % 360f
+    if (v > 180f) v -= 360f
+    if (v < -180f) v += 360f
+    return v
+}
+
+private class PanoRenderer(private var file: File) : GLSurfaceView.Renderer {
+    fun reload(f: File) {
+        file = f
+        if (tex != 0) GLES20.glDeleteTextures(1, intArrayOf(tex), 0)
+        tex = loadTexture()
+    }
+
     @Volatile var yaw = 0f
     @Volatile var pitch = 0f
     @Volatile var fov = 75f

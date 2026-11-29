@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -53,6 +54,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
@@ -103,13 +106,21 @@ fun App(vm: AppViewModel = viewModel()) {
         add(Manifest.permission.CAMERA)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
+    var afterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-        if (res[Manifest.permission.CAMERA] == true) vm.startCapture()
+        if (res[Manifest.permission.CAMERA] == true) afterPermission?.invoke()
         else vm.message = "Без доступа к камере снимать нельзя"
+        afterPermission = null
     }
-    fun requestCapture() {
+    fun withCamera(action: () -> Unit) {
         val missing = needed.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) vm.startCapture() else permLauncher.launch(missing.toTypedArray())
+        if (missing.isEmpty()) action() else { afterPermission = action; permLauncher.launch(missing.toTypedArray()) }
+    }
+    fun requestCapture() = withCamera { vm.startCapture() }
+    fun tourCapture(from: String?, yaw: Double, pitch: Double) = withCamera {
+        vm.message = if (from == null) "Встаньте в нужное место лицом по ходу движения и начните съёмку"
+        else "Пройдите к следующему месту и начните съёмку лицом по ходу движения"
+        vm.startTourCapture(from, yaw, pitch)
     }
 
     when (val s = vm.screen) {
@@ -126,6 +137,14 @@ fun App(vm: AppViewModel = viewModel()) {
         is Screen.Viewer -> {
             BackHandler { vm.screen = Screen.Gallery }
             ViewerScreen(vm, s.file)
+        }
+        is Screen.TourEdit -> {
+            BackHandler { vm.galleryTab = 1; vm.screen = Screen.Gallery }
+            TourEditScreen(vm, s.tourId, onCapture = { tourCapture(null, 0.0, 0.0) })
+        }
+        is Screen.TourScene -> {
+            BackHandler { vm.screen = Screen.TourEdit(s.tourId) }
+            TourSceneScreen(vm, s.tourId, s.sceneId, s.edit, s.from) { y, p -> tourCapture(s.sceneId, y, p) }
         }
     }
 }
@@ -154,8 +173,8 @@ fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
             vm.screen = Screen.Viewer(f)
         }
     }
-    var update by remember { mutableStateOf<UpdateChecker.Update?>(null) }
-    LaunchedEffect(Unit) { update = UpdateChecker.check(BuildConfig.VERSION_NAME) }
+    var newTour by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { vm.checkUpdateOnce() }
     Scaffold(
         containerColor = Color(0xFF101418),
         topBar = {
@@ -169,15 +188,23 @@ fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (vm.galleryTab == 0) ExtendedFloatingActionButton(
                 onClick = onCapture,
                 icon = { Icon(Icons.Default.PhotoCamera, null) },
                 text = { Text("Снять 360°") },
+            ) else ExtendedFloatingActionButton(
+                onClick = { newTour = true },
+                icon = { Icon(Icons.Default.Add, null) },
+                text = { Text("Новый тур") },
             )
         },
     ) { pad0 ->
         Column(Modifier.fillMaxSize().padding(top = pad0.calculateTopPadding())) {
-        update?.let { u ->
+        TabRow(selectedTabIndex = vm.galleryTab, containerColor = Color(0xFF101418)) {
+            Tab(vm.galleryTab == 0, { vm.galleryTab = 0 }, text = { Text("360-фото") })
+            Tab(vm.galleryTab == 1, { vm.galleryTab = 1 }, text = { Text("Туры") })
+        }
+        vm.update?.let { u ->
             Row(
                 Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF1E3A4C))
                     .clickable {
@@ -193,11 +220,13 @@ fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
                     Text("Доступно обновление ${u.version}", color = Color.White)
                     Text("Нажмите, чтобы скачать и установить", color = Color(0xFFB0BEC5), style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(onClick = { update = null }) { Text("Позже") }
+                TextButton(onClick = { vm.update = null }) { Text("Позже") }
             }
         }
         val pad = PaddingValues(0.dp)
-        if (vm.panos.isEmpty()) {
+        if (vm.galleryTab == 1) {
+            ToursTab(vm, pad)
+        } else if (vm.panos.isEmpty()) {
             Column(
                 Modifier.fillMaxSize().padding(pad).padding(32.dp),
                 verticalArrangement = Arrangement.Center,
@@ -227,6 +256,7 @@ fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
         }
         }
     }
+    if (newTour) NewTourDialog(onDismiss = { newTour = false }) { name -> newTour = false; vm.createTour(name) }
 }
 
 @Composable

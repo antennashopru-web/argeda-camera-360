@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>360° тур</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101418; color: #fff; font: 15px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  #gl { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #gl:active { cursor: grabbing; }
+  #fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity .25s; }
+  #hs { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .hot { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .hot .ring { width: 54px; height: 54px; border-radius: 50%; background: rgba(255,255,255,.22); border: 3px solid #fff; box-shadow: 0 2px 10px rgba(0,0,0,.45); display: grid; place-items: center; transition: transform .15s; }
+  .hot:hover .ring { transform: scale(1.12); background: rgba(79,195,247,.45); }
+  .hot svg { width: 26px; height: 26px; fill: #fff; }
+  .hot .lbl { background: rgba(0,0,0,.65); padding: 3px 9px; border-radius: 12px; font-size: 13px; white-space: nowrap; }
+  #bar { position: fixed; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: linear-gradient(rgba(0,0,0,.65), rgba(0,0,0,0)); }
+  #title { flex: 1; min-width: 0; }
+  #title b { display: block; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #title span { opacity: .75; font-size: 13px; }
+  button { background: rgba(255,255,255,.15); color: #fff; border: 1px solid rgba(255,255,255,.35); border-radius: 10px; padding: 8px 12px; font: inherit; cursor: pointer; }
+  button:hover { background: rgba(255,255,255,.28); }
+  #menu { position: fixed; top: 58px; right: 12px; max-height: calc(100% - 80px); width: min(320px, calc(100% - 24px)); overflow: auto; background: rgba(16,20,24,.94); border: 1px solid rgba(255,255,255,.15); border-radius: 14px; padding: 6px 0; display: none; }
+  #menu.open { display: block; }
+  #menu h4 { margin: 10px 14px 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; opacity: .6; }
+  #menu a { display: block; padding: 9px 14px; color: #fff; text-decoration: none; }
+  #menu a:hover, #menu a.cur { background: rgba(79,195,247,.22); }
+  #msg { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 24px; }
+  #hint { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.6); padding: 6px 14px; border-radius: 16px; font-size: 13px; transition: opacity 1s; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hs"></div>
+<div id="fade"></div>
+<div id="bar">
+  <div id="title"><b></b><span></span></div>
+  <button id="menuBtn" title="Все точки">☰ Точки</button>
+  <button id="fsBtn" title="Во весь экран">⛶</button>
+</div>
+<div id="menu"></div>
+<div id="hint">Перетаскивайте, чтобы осмотреться · нажмите на стрелку, чтобы перейти</div>
+<div id="msg"></div>
+<script>
+/*TOUR_DATA*/
+(function () {
+  "use strict";
+  var ARROW = '<svg viewBox="0 0 24 24"><path d="M12 4l-7 8h4.5v8h5v-8H19z"/></svg>';
+  var canvas = document.getElementById("gl"), hsLayer = document.getElementById("hs"), fade = document.getElementById("fade");
+  var gl = canvas.getContext("webgl", { antialias: false }) || canvas.getContext("experimental-webgl");
+  var msg = document.getElementById("msg");
+  function fail(t) { msg.style.display = "grid"; msg.innerHTML = "<div>" + t + "</div>"; }
+  if (!gl) { fail("Браузер не поддерживает WebGL."); return; }
+
+  var tour, scene = null, yaw = 0, pitch = 0, fov = 75, tex = null, cache = {};
+
+  // ---- WebGL: полноэкранный прямоугольник, луч из камеры -> долгота/широта -> текстура ----
+  var vs = "attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }";
+  var fs = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH", "precision highp float;", "#else", "precision mediump float;", "#endif",
+    "uniform sampler2D t; uniform vec2 res; uniform float f; uniform mat3 rot;",
+    "void main(){",
+    "  vec3 d = normalize(vec3((gl_FragCoord.x - res.x*0.5)/f, (gl_FragCoord.y - res.y*0.5)/f, -1.0));",
+    "  vec3 w = rot * d;",
+    "  float lat = asin(clamp(w.y, -1.0, 1.0));",
+    "  float lon = atan(w.x, -w.z);",
+    "  gl_FragColor = texture2D(t, vec2(lon / 6.2831853 + 0.5, 0.5 - lat / 3.1415927));",
+    "}"].join("\n");
+  function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+  var prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  var aP = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP, 2, gl.FLOAT, false, 0, 0);
+  var uRes = gl.getUniformLocation(prog, "res"), uF = gl.getUniformLocation(prog, "f"), uRot = gl.getUniformLocation(prog, "rot");
+  var maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+
+  // Поворот вида: view = Rx(-pitch) · Ry(yaw); камера -> мир = transpose(view)
+  function viewMat() {
+    var a = yaw * Math.PI / 180, b = -pitch * Math.PI / 180;
+    var ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+    // строки матрицы view (Rx(b)·Ry(a))
+    return [ca, 0, sa,
+            sb * sa, cb, -sb * ca,
+            -cb * sa, sb, cb * ca];
+  }
+  function focal() { return (canvas.height * 0.5) / Math.tan(fov * Math.PI / 360); }
+
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+
+  function draw() {
+    if (tex) {
+      var m = viewMat();
+      gl.uniform2f(uRes, canvas.width, canvas.height);
+      gl.uniform1f(uF, focal());
+      gl.uniformMatrix3fv(uRot, false, new Float32Array(m)); // строки view как столбцы = transpose(view)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    placeHotspots();
+  }
+  var pending = false;
+  function redraw() { if (!pending) { pending = true; requestAnimationFrame(function () { pending = false; draw(); }); } }
+
+  // ---- Стрелки переходов ----
+  var hsEls = [];
+  function placeHotspots() {
+    var m = viewMat(), f = focal() / (canvas.height / innerHeight), w2 = innerWidth / 2, h2 = innerHeight / 2;
+    hsEls.forEach(function (o) {
+      var lat = o.h.pitch * Math.PI / 180, lon = o.h.yaw * Math.PI / 180;
+      var x = Math.cos(lat) * Math.sin(lon), y = Math.sin(lat), z = -Math.cos(lat) * Math.cos(lon);
+      var X = m[0] * x + m[1] * y + m[2] * z, Y = m[3] * x + m[4] * y + m[5] * z, Z = m[6] * x + m[7] * y + m[8] * z;
+      if (Z > -0.05) { o.el.style.display = "none"; return; }
+      o.el.style.display = "flex";
+      o.el.style.left = (w2 + f * X / -Z) + "px";
+      o.el.style.top = (h2 - f * Y / -Z) + "px";
+    });
+  }
+  function buildHotspots() {
+    hsLayer.innerHTML = ""; hsEls = [];
+    (scene.hotspots || []).forEach(function (h) {
+      if ((h.type || "scene") !== "scene") return;
+      var target = byId(h.target); if (!target) return;
+      var el = document.createElement("div"); el.className = "hot";
+      el.innerHTML = '<div class="ring">' + ARROW + '</div><div class="lbl"></div>';
+      el.querySelector(".lbl").textContent = h.label || target.title || "";
+      el.addEventListener("click", function (e) { e.stopPropagation(); go(target.id, scene.id); });
+      hsLayer.appendChild(el); hsEls.push({ h: h, el: el });
+    });
+  }
+
+  // ---- Загрузка панорам ----
+  function imgSrc(path) { return (window.TOUR_IMAGES && window.TOUR_IMAGES[path]) || path; }
+  function loadImage(path, cb) {
+    if (cache[path]) return cb(cache[path]);
+    var img = new Image();
+    img.onload = function () {
+      var src = img;
+      if (img.width > maxTex) { // уменьшаем, если видеокарта не тянет
+        var c = document.createElement("canvas"); c.width = maxTex; c.height = Math.round(img.height * maxTex / img.width);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); src = c;
+      }
+      cache[path] = src; cb(src);
+    };
+    img.onerror = function () { fail("Не удалось загрузить " + path); };
+    img.src = imgSrc(path);
+  }
+  function setTexture(src) {
+    if (!tex) tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, src);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
+  function byId(id) { for (var i = 0; i < tour.scenes.length; i++) if (tour.scenes[i].id === id) return tour.scenes[i]; return null; }
+  function floorName(f) { var fl = (tour.floors || []).filter(function (x) { return x.id === f; })[0]; return fl ? fl.name : (/^\d+$/.test(f) ? "Этаж " + f : f); }
+
+  function go(id, fromId) {
+    var s = byId(id); if (!s) return;
+    fade.style.opacity = 1;
+    loadImage(s.image, function (src) {
+      setTimeout(function () {
+        scene = s; setTexture(src);
+        // смотрим «по ходу движения»: напротив обратной стрелки
+        var back = fromId && (s.hotspots || []).filter(function (h) { return h.target === fromId; })[0];
+        if (back) { yaw = back.yaw + 180; pitch = 0; } else { yaw = s.initialYaw || 0; pitch = s.initialPitch || 0; }
+        if (yaw > 180) yaw -= 360;
+        document.querySelector("#title b").textContent = s.title || "";
+        document.querySelector("#title span").textContent = (tour.name ? tour.name + " · " : "") + floorName(s.floor);
+        buildHotspots(); buildMenu(); draw();
+        fade.style.opacity = 0;
+        try { history.replaceState(null, "", "?scene=" + encodeURIComponent(s.id)); } catch (e) {}
+        // заранее подгружаем соседние точки
+        (s.hotspots || []).forEach(function (h) { var t = byId(h.target); if (t) loadImage(t.image, function () {}); });
+      }, fromId ? 200 : 0);
+    });
+  }
+
+  // ---- Меню точек по этажам ----
+  var menu = document.getElementById("menu");
+  function buildMenu() {
+    var floors = []; tour.scenes.forEach(function (s) { if (floors.indexOf(s.floor) < 0) floors.push(s.floor); });
+    floors.sort(function (a, b) { var x = parseInt(a, 10), y = parseInt(b, 10); return (isNaN(x) || isNaN(y)) ? String(a).localeCompare(b) : x - y; });
+    menu.innerHTML = "";
+    floors.forEach(function (f) {
+      var h = document.createElement("h4"); h.textContent = floorName(f); menu.appendChild(h);
+      tour.scenes.filter(function (s) { return s.floor === f; }).forEach(function (s) {
+        var a = document.createElement("a"); a.href = "#"; a.textContent = s.title || s.id;
+        if (scene && s.id === scene.id) a.className = "cur";
+        a.onclick = function (e) { e.preventDefault(); menu.classList.remove("open"); go(s.id, null); };
+        menu.appendChild(a);
+      });
+    });
+  }
+  document.getElementById("menuBtn").onclick = function () { menu.classList.toggle("open"); };
+  document.getElementById("fsBtn").onclick = function () {
+    var d = document.documentElement;
+    if (!document.fullscreenElement) (d.requestFullscreen || d.webkitRequestFullscreen || function () {}).call(d);
+    else (document.exitFullscreen || function () {}).call(document);
+  };
+
+  // ---- Управление: мышь, касание, колесо, щипок ----
+  var pts = {}, lastDist = 0;
+  canvas.addEventListener("pointerdown", function (e) { canvas.setPointerCapture(e.pointerId); pts[e.pointerId] = { x: e.clientX, y: e.clientY }; menu.classList.remove("open"); });
+  canvas.addEventListener("pointermove", function (e) {
+    var p = pts[e.pointerId]; if (!p) return;
+    var ids = Object.keys(pts);
+    if (ids.length === 1) {
+      var k = fov / innerHeight;
+      yaw -= (e.clientX - p.x) * k; pitch += (e.clientY - p.y) * k;
+      pitch = Math.max(-89, Math.min(89, pitch));
+      if (yaw > 180) yaw -= 360; if (yaw < -180) yaw += 360;
+    }
+    p.x = e.clientX; p.y = e.clientY;
+    if (ids.length === 2) {
+      var a = pts[ids[0]], b = pts[ids[1]], d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (lastDist) fov = Math.max(30, Math.min(110, fov * lastDist / d));
+      lastDist = d;
+    }
+    redraw();
+  });
+  function up(e) { delete pts[e.pointerId]; lastDist = 0; }
+  canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
+  canvas.addEventListener("wheel", function (e) { e.preventDefault(); fov = Math.max(30, Math.min(110, fov * (e.deltaY > 0 ? 1.08 : 0.92))); redraw(); }, { passive: false });
+  window.addEventListener("keydown", function (e) {
+    var s = 4;
+    if (e.key === "ArrowLeft") yaw -= s; else if (e.key === "ArrowRight") yaw += s;
+    else if (e.key === "ArrowUp") pitch = Math.min(89, pitch + s); else if (e.key === "ArrowDown") pitch = Math.max(-89, pitch - s);
+    else return;
+    redraw();
+  });
+  window.addEventListener("resize", function () { resize(); redraw(); });
+  setTimeout(function () { document.getElementById("hint").style.opacity = 0; }, 5000);
+
+  // ---- Старт ----
+  function start(t) {
+    if (!t || t.format !== "argeda-tour" || !t.scenes || !t.scenes.length) { fail("Файл тура пуст или повреждён."); return; }
+    tour = t; resize();
+    var q = new URLSearchParams(location.search).get("scene");
+    go(byId(q) ? q : (t.startScene || t.scenes[0].id), null);
+  }
+  if (window.TOUR) start(window.TOUR);
+  else fetch("tour.json").then(function (r) { return r.json(); }).then(start).catch(function () {
+    fail("Не удалось загрузить tour.json.<br>Откройте этот файл через сайт (веб-сервер) или экспортируйте тур «одним HTML-файлом».");
+  });
+})();
+</script>
+</body>
+</html>
