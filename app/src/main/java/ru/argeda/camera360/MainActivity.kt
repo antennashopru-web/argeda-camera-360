@@ -17,6 +17,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -149,7 +153,7 @@ fun App(vm: AppViewModel = viewModel()) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
     val context = LocalContext.current
@@ -174,6 +178,7 @@ fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
         }
     }
     var newTour by remember { mutableStateOf(false) }
+    var deleteFile by remember { mutableStateOf<File?>(null) }
     LaunchedEffect(Unit) { vm.checkUpdateOnce() }
     Scaffold(
         containerColor = Color(0xFF101418),
@@ -247,14 +252,29 @@ fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(vm.panos, key = { it.absolutePath }) { f ->
-                    Column(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF1C2228)).clickable { vm.screen = Screen.Viewer(f) }) {
+                    Column(
+                        Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF1C2228))
+                            .combinedClickable(onLongClick = { deleteFile = f }) { vm.screen = Screen.Viewer(f) }
+                    ) {
                         Thumb(f, Modifier.fillMaxWidth().aspectRatio(2f))
-                        Text(f.nameWithoutExtension, Modifier.padding(10.dp), color = Color(0xFFCFD8DC))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(f.nameWithoutExtension, Modifier.weight(1f).padding(10.dp), color = Color(0xFFCFD8DC), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            IconButton(onClick = { deleteFile = f }) { Icon(Icons.Default.Delete, "Удалить", tint = Color(0xFFB0BEC5)) }
+                        }
                     }
                 }
             }
         }
         }
+    }
+    deleteFile?.let { f ->
+        AlertDialog(
+            onDismissRequest = { deleteFile = null },
+            title = { Text("Удалить панораму?") },
+            text = { Text("${f.nameWithoutExtension}\n\nОна удалится из приложения. Копия в галерее телефона (Pictures/${PanoStorage.ALBUM}) останется.") },
+            confirmButton = { Button(onClick = { deleteFile = null; vm.delete(f) }) { Text("Удалить") } },
+            dismissButton = { TextButton(onClick = { deleteFile = null }) { Text("Отмена") } },
+        )
     }
     if (newTour) NewTourDialog(onDismiss = { newTour = false }) { name -> newTour = false; vm.createTour(name) }
 }
@@ -331,25 +351,27 @@ fun ViewerScreen(vm: AppViewModel, file: File) {
             AndroidView({ PanoGLView(it, file).also { v -> glView = v } }, Modifier.fillMaxSize())
         }
         TopAppBar(
-            title = { Text(file.nameWithoutExtension, color = Color.White) },
+            title = { Text(file.nameWithoutExtension, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = {
                 IconButton(onClick = { vm.screen = Screen.Gallery }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Color.White)
                 }
             },
+            // «Удалить» всегда доступно и вверху — на любом экране и при любом размере шрифта
+            actions = {
+                IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, "Удалить", tint = Color.White) }
+            },
             colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = Color(0x99000000)),
-            modifier = Modifier.systemBarsPadding(),
+            modifier = Modifier.statusBarsPadding(),
         )
-        Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().systemBarsPadding()
-                .background(Color(0x99000000)).padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            Action(Icons.Default.Share, "Отправить") { safeStart(PanoStorage.shareIntent(context, file)) }
-            Action(Icons.Default.Download, "Скачать") { exporter.launch(file.name) }
-            Action(Icons.AutoMirrored.Filled.OpenInNew, "Открыть в…") { safeStart(PanoStorage.openWithIntent(context, file)) }
-            Action(Icons.Default.Delete, "Удалить") { confirmDelete = true }
-        }
+        // Кнопки делят ширину поровну — помещаются на узком экране и с крупным шрифтом.
+        ViewerActionBar(
+            Modifier.align(Alignment.BottomCenter),
+            onShare = { safeStart(PanoStorage.shareIntent(context, file)) },
+            onDownload = { exporter.launch(file.name) },
+            onOpen = { safeStart(PanoStorage.openWithIntent(context, file)) },
+            onDelete = { confirmDelete = true },
+        )
         if (showHint) Text(
             "Двигайте пальцем, чтобы осмотреться. Щипок — приближение, двойной тап — сброс.",
             color = Color(0xCCFFFFFF), textAlign = TextAlign.Center,
@@ -368,12 +390,28 @@ fun ViewerScreen(vm: AppViewModel, file: File) {
 }
 
 @Composable
-private fun Action(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+internal fun ViewerActionBar(modifier: Modifier, onShare: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit, onDelete: () -> Unit) {
+    Row(
+        modifier.fillMaxWidth()
+            .background(Color(0x99000000)).navigationBarsPadding().padding(vertical = 6.dp, horizontal = 4.dp),
+    ) {
+        Action(Icons.Default.Share, "Отправить", onShare)
+        Action(Icons.Default.Download, "Скачать", onDownload)
+        Action(Icons.AutoMirrored.Filled.OpenInNew, "Открыть в…", onOpen)
+        Action(Icons.Default.Delete, "Удалить", onDelete)
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.Action(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Column(
-        Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 4.dp),
+        Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, label, tint = Color.White, modifier = Modifier.size(26.dp))
-        Text(label, color = Color.White, style = MaterialTheme.typography.labelMedium)
+        Text(
+            label, color = Color.White, style = MaterialTheme.typography.labelSmall,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+        )
     }
 }

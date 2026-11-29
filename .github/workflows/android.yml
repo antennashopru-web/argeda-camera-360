@@ -23,7 +23,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Тесты, lint и сборка
-        run: ./gradlew testReleaseUnitTest lintRelease assembleRelease
+        run: ./gradlew testDebugUnitTest lintRelease assembleRelease
 
       - name: Переименовать APK
         run: cp app/build/outputs/apk/release/app-release.apk ARGEDA-Camera360-${GITHUB_REF_NAME//\//-}.apk

@@ -23,7 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -481,12 +482,12 @@ fun TourSceneScreen(vm: AppViewModel, tourId: String, sceneId: String, edit: Boo
                 if (edit) IconButton(onClick = { propsDialog = true }) { Icon(Icons.Default.Settings, "Свойства точки", tint = Color.White) }
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0x99000000), titleContentColor = Color.White),
-            modifier = Modifier.systemBarsPadding(),
+            modifier = Modifier.statusBarsPadding(),
         )
 
         if (edit) {
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().systemBarsPadding().background(Color(0xAA000000)).padding(10.dp),
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xAA000000)).navigationBarsPadding().padding(10.dp),
             ) {
                 Text(
                     "Наведите жёлтый круг на дверь или проход, затем:",
@@ -494,19 +495,22 @@ fun TourSceneScreen(vm: AppViewModel, tourId: String, sceneId: String, edit: Boo
                     modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(onClick = { onCaptureNext(yaw.toDouble(), lookPitch.toDouble()) }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(6.dp)); Text("Снять следующую")
+                // Кнопки одна под другой — всегда помещаются по ширине
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = { onCaptureNext(yaw.toDouble(), lookPitch.toDouble()) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(6.dp))
+                        Text("Снять следующую точку", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    OutlinedButton(onClick = { linkDialog = true }, modifier = Modifier.weight(1f), enabled = t.scenes.size > 1) {
-                        Icon(Icons.Default.AddLink, null); Spacer(Modifier.width(6.dp)); Text("Связать")
+                    OutlinedButton(onClick = { linkDialog = true }, modifier = Modifier.fillMaxWidth(), enabled = t.scenes.size > 1) {
+                        Icon(Icons.Default.AddLink, null); Spacer(Modifier.width(6.dp))
+                        Text("Связать с другой точкой", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         } else {
             // Меню точек по этажам в режиме просмотра
             var listOpen by remember { mutableStateOf(false) }
-            Box(Modifier.align(Alignment.BottomEnd).systemBarsPadding().padding(16.dp)) {
+            Box(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)) {
                 ExtendedFloatingActionButton(onClick = { listOpen = true }, icon = { Icon(Icons.Default.Add, null) }, text = { Text("Все точки") },
                     containerColor = Card, contentColor = Color.White)
                 DropdownMenu(listOpen, { listOpen = false }) {
