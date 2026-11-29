@@ -13,12 +13,15 @@ Android 8.0+.
 
 ## Обновления
 
-Приложение при запуске проверяет последний релиз в этом репозитории и показывает плашку «Доступно обновление».
-Чтобы выпустить новую версию: поднимите `versionCode`/`versionName` в `app/build.gradle.kts`, затем создайте тег `vX.Y`
-(например `git tag v1.2 && git push origin v1.2`). GitHub Actions соберёт подписанный APK и опубликует релиз.
+Приложение при запуске проверяет последний релиз в этом репозитории
+(https://github.com/antennashopru-web/argeda-camera-360/releases) и показывает плашку «Доступно обновление».
 
-Для подписи в Actions нужны секреты репозитория (Settings → Secrets and variables → Actions):
-`ARGEDA_KEYSTORE_BASE64`, `ARGEDA_KEYSTORE_PASSWORD`, `ARGEDA_KEY_ALIAS`, `ARGEDA_KEY_PASSWORD`.
-Сам ключ (`*.jks`) и пароли в репозиторий не кладутся.
+Ключ подписи и пароли **не хранятся в GitHub** (ни в коде, ни в секретах Actions). Выпуск новой версии:
 
-Локальная подпись: положите `argeda-release.jks` и `keystore.properties` в корень проекта.
+1. Поднять `versionCode` и `versionName` в `app/build.gradle.kts`, закоммитить в `main`.
+2. Собрать локально подписанный APK: положить `argeda-release.jks` и `keystore.properties` в корень проекта
+   и выполнить `./gradlew assembleRelease`.
+3. Положить APK в ветку `apk-releases` как `releases/ARGEDA-Camera360-vX.Y.apk` (и при желании
+   описание `releases/vX.Y.md`) и запушить. Workflow в этой ветке создаст релиз `vX.Y` на текущем `main`.
+
+GitHub Actions в `main` только проверяет код (тесты, lint, сборка) и секретов не требует.
