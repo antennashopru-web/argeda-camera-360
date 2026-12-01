@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -313,11 +314,21 @@ fun TourEditScreen(vm: AppViewModel, tourId: String, onCapture: () -> Unit) {
         confirmButton = { Button(onClick = { confirmDelete = false; vm.deleteTour(t) }) { Text("Удалить") } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена") } },
     )
-    if (pickPano) PanoPickerDialog(vm.panos, onDismiss = { pickPano = false }) { f -> pickPano = false; vm.addSceneFromPano(f) }
+    val phonePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
+        if (uris.isNotEmpty()) vm.importPanos(uris, toTour = true)
+    }
+    if (pickPano) PanoPickerDialog(
+        vm.panos,
+        onDismiss = { pickPano = false },
+        onFromPhone = {
+            pickPano = false
+            phonePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        },
+    ) { f -> pickPano = false; vm.addSceneFromPano(f) }
 }
 
 @Composable
-private fun BusyOverlay(text: String) {
+internal fun BusyOverlay(text: String) {
     Box(Modifier.fillMaxSize().background(Color(0xAA000000)).clickable(enabled = true) {}, contentAlignment = Alignment.Center) {
         Text(text, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Card).padding(20.dp))
     }
@@ -336,12 +347,21 @@ private fun TextDialog(title: String, initial: String, onDismiss: () -> Unit, on
 }
 
 @Composable
-private fun PanoPickerDialog(panos: List<File>, onDismiss: () -> Unit, onPick: (File) -> Unit) {
+private fun PanoPickerDialog(panos: List<File>, onDismiss: () -> Unit, onFromPhone: () -> Unit, onPick: (File) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Выберите 360-фото") },
         text = {
-            if (panos.isEmpty()) Text("Пока нет снятых 360-фото.")
+            Column {
+            OutlinedButton(onClick = onFromPhone, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.PhotoLibrary, null); Spacer(Modifier.width(8.dp)); Text("Из галереи телефона…")
+            }
+            Text(
+                "Можно выбрать сразу несколько, например снятые 360-камерой (Insta360, Ricoh Theta, DJI).",
+                style = MaterialTheme.typography.bodySmall, color = Color(0xFFB0BEC5),
+                modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
+            )
+            if (panos.isEmpty()) Text("В приложении пока нет 360-фото.")
             else LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(panos, key = { it.absolutePath }) { f ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onPick(f) }.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -350,6 +370,7 @@ private fun PanoPickerDialog(panos: List<File>, onDismiss: () -> Unit, onPick: (
                         Text(f.nameWithoutExtension, style = MaterialTheme.typography.bodySmall)
                     }
                 }
+            }
             }
         },
         confirmButton = {},

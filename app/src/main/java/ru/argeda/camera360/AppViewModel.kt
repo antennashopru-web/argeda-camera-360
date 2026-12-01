@@ -58,6 +58,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { update = UpdateChecker.check(BuildConfig.VERSION_NAME) }
     }
 
+    /** Плашка «в прошлый раз приложение закрылось с ошибкой». */
+    var crashBanner by mutableStateOf(CrashLog.hasUnseenCrash(app))
+
     init { refresh() }
 
     fun refresh() {
@@ -113,6 +116,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Импорт 360-фото из галереи телефона. [toTour] — сразу добавить точками в открытый тур.
+     */
+    fun importPanos(uris: List<android.net.Uri>, toTour: Boolean = false) {
+        if (uris.isEmpty()) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            busyText = if (uris.size == 1) "Импорт 360-фото…" else "Импорт ${uris.size} фото…"
+            val res = withContext(Dispatchers.IO) { uris.map { u -> runCatching { PanoStorage.importFrom(app, u) } } }
+            val ok = res.mapNotNull { it.getOrNull() }
+            val failed = res.count { it.isFailure }
+            res.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { CrashLog.record(app, "Ошибка импорта фото", it) }
+            val t = tour
+            var lastScene: Scene? = null
+            if (toTour && t != null && ok.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    ok.forEach { im ->
+                        lastScene = TourStore.addScene(app, t, im.file, im.file.nameWithoutExtension, t.scenes.lastOrNull()?.floor ?: "1")
+                    }
+                }
+                tourRev++
+            }
+            busyText = null
+            refresh()
+            val notPano = ok.count { it.notPano }
+            message = buildString {
+                when {
+                    ok.isEmpty() -> append("Не удалось открыть файл")
+                    toTour && t != null -> append(if (ok.size == 1) "Фото добавлено в тур" else "В тур добавлено точек: ${ok.size}")
+                    else -> append(if (ok.size == 1) "Фото добавлено" else "Добавлено фото: ${ok.size}")
+                }
+                if (failed > 0 && ok.isNotEmpty()) append(". Не удалось прочитать: $failed")
+                if (notPano > 0) append(". Внимание: пропорции не 2:1 — возможно, это не 360-фото, оно будет выглядеть растянутым")
+            }
+            val single = ok.singleOrNull()
+            val ls = lastScene
+            if (toTour && t != null && ls != null && ok.size == 1) screen = Screen.TourScene(t.id, ls.id, edit = true)
+            else if (!toTour && single != null) screen = Screen.Viewer(single.file)
+            else if (!toTour) galleryTab = 0
+        }
+    }
+
     fun removeScene(sceneId: String) {
         val t = tour ?: return
         val s = t.scene(sceneId) ?: return
@@ -159,7 +204,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val shots = synchronized(s.shots) { s.shots.toList() }
                 val main = android.os.Handler(android.os.Looper.getMainLooper())
-                val bmp = Stitcher.stitch(shots, s.focalNorm, s.yaw0 ?: 0.0) { p -> main.post { stitchProgress = p } }
+                val bmp = Stitcher.stitch(
+                    shots, s.focalNorm, s.yaw0 ?: 0.0,
+                    post = { px, w, h -> runCatching { NadirLogo.applyIfEnabled(getApplication(), px, w, h) } },
+                ) { p -> main.post { stitchProgress = p } }
                 val (file, inGallery) = withContext(Dispatchers.IO) {
                     PanoStorage.save(getApplication(), bmp).also { bmp.recycle() }
                 }
@@ -189,6 +237,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
+                CrashLog.record(getApplication(), "Ошибка склейки (кадров: ${s.shots.size})", t)
                 message = if (t is OutOfMemoryError) "Не хватило памяти телефона для склейки. Закройте другие приложения и попробуйте снова."
                 else "Ошибка склейки: ${t.message}"
                 s.dir.deleteRecursively()

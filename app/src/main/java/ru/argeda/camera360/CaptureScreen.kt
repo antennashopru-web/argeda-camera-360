@@ -7,10 +7,13 @@ import android.util.Size
 import android.view.HapticFeedbackConstants
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -113,16 +116,35 @@ fun CaptureScreen(
             .build()
     }
 
+    /** Последнее расстояние фокусировки из кадров превью (диоптрии), для фиксации фокуса. */
+    val focusState = remember { FocusState() }
+
+    /**
+     * После первого кадра фиксируем экспозицию, баланс белого и фокус —
+     * чтобы все кадры сферы были одинаковыми по яркости и резкости.
+     */
     fun lockExposure() {
         val cam = camera ?: return
+        val dist = focusState.distance
+        val manualFocus = focusState.manualSupported && dist != null
         runCatching {
-            Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(
-                CaptureRequestOptions.Builder()
-                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
-                    .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
-                    .build()
+            val b = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
+            if (manualFocus) {
+                b.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                b.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, dist!!)
+            }
+            Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(b.build())
+        }
+        if (!manualFocus) runCatching {
+            // Запасной путь: сфокусироваться по центру и не сбрасывать фокус до конца съёмки.
+            val pt = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.5f)
+            cam.cameraControl.startFocusAndMetering(
+                FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF).disableAutoCancel().build()
             )
         }
+        focusState.locked = true
     }
 
     fun shoot(index: Int) {
@@ -154,6 +176,7 @@ fun CaptureScreen(
             }
 
             override fun onError(exception: ImageCaptureException) {
+                CrashLog.record(context, "Ошибка камеры при съёмке кадра", exception)
                 ContextCompat.getMainExecutor(context).execute {
                     session.busy = false
                     error = "Камера: ${exception.message}"
@@ -169,17 +192,33 @@ fun CaptureScreen(
             error = "Не удалось открыть камеру: ${t.message}"; return@LaunchedEffect
         }
         provider = prov
-        val preview = Preview.Builder()
+        val previewBuilder = Preview.Builder()
             .setResolutionSelector(
                 ResolutionSelector.Builder()
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
-            ).build()
+            )
+        // Запоминаем текущее расстояние фокуса, чтобы потом зафиксировать именно его.
+        Camera2Interop.Extender(previewBuilder).setSessionCaptureCallback(object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(
+                s: android.hardware.camera2.CameraCaptureSession,
+                r: android.hardware.camera2.CaptureRequest,
+                result: android.hardware.camera2.TotalCaptureResult,
+            ) {
+                if (!focusState.locked) result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE)?.let { focusState.distance = it }
+            }
+        })
+        val preview = previewBuilder.build()
         preview.surfaceProvider = previewView.surfaceProvider
         try {
             prov.unbindAll()
             val cam = prov.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
             camera = cam
             // Фокусное расстояние из характеристик камеры -> поле зрения.
+            runCatching {
+                val minFocus = Camera2CameraInfo.from(cam.cameraInfo)
+                    .getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+                focusState.manualSupported = minFocus > 0f
+            }
             runCatching {
                 val info = Camera2CameraInfo.from(cam.cameraInfo)
                 val focal = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)!!.first()
@@ -348,4 +387,11 @@ private fun GuideOverlay(session: CaptureSession, tracker: OrientationTracker, t
             }
         }
     }
+}
+
+/** Данные для фиксации фокуса (пишутся из потока камеры). */
+class FocusState {
+    @Volatile var distance: Float? = null
+    @Volatile var manualSupported = false
+    @Volatile var locked = false
 }

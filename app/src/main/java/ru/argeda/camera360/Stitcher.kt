@@ -47,6 +47,7 @@ object Stitcher {
         focalNorm: Double,
         yaw0: Double,
         outW: Int = outputWidth(),
+        post: ((px: IntArray, w: Int, h: Int) -> Unit)? = null,
         onProgress: (Float) -> Unit,
     ): Bitmap = withContext(Dispatchers.Default) {
         val OUT_W = outW
@@ -88,6 +89,7 @@ object Stitcher {
             }.awaitAll()
         }
         fillPoles(out, OUT_W, OUT_H)
+        post?.invoke(out, OUT_W, OUT_H)
         val bmp = Bitmap.createBitmap(out, OUT_W, OUT_H, Bitmap.Config.ARGB_8888)
         onProgress(0.97f)
         bmp
