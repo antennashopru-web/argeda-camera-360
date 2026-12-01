@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.AlertDialog
@@ -90,6 +91,7 @@ import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashLog.install(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
@@ -158,25 +160,10 @@ fun App(vm: AppViewModel = viewModel()) {
 fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch {
-            val f = withContext(Dispatchers.IO) {
-                runCatching {
-                    val out = File(PanoStorage.dir(context), "IMPORT_${System.currentTimeMillis()}.jpg")
-                    context.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { i.copyTo(it) } }
-                    out
-                }.getOrNull()
-            }
-            vm.refresh()
-            if (f == null) { vm.message = "Не удалось открыть файл"; return@launch }
-            val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(f.absolutePath, b)
-            if (b.outWidth <= 0) { f.delete(); vm.refresh(); vm.message = "Этот файл не удалось прочитать как фото"; return@launch }
-            val ratio = b.outWidth.toFloat() / b.outHeight
-            if (ratio !in 1.9f..2.1f) vm.message = "Похоже, это не 360-фото (нужны пропорции 2:1) — может выглядеть растянутым"
-            vm.screen = Screen.Viewer(f)
-        }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
+        vm.importPanos(uris)
     }
+    var settings by remember { mutableStateOf(false) }
     var newTour by remember { mutableStateOf(false) }
     var deleteFile by remember { mutableStateOf<File?>(null) }
     LaunchedEffect(Unit) { vm.checkUpdateOnce() }
@@ -188,7 +175,8 @@ fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
                 actions = {
                     IconButton(onClick = {
                         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }) { Icon(Icons.Default.PhotoLibrary, "Открыть 360-фото из галереи") }
+                    }) { Icon(Icons.Default.PhotoLibrary, "Добавить 360-фото из галереи") }
+                    IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "Настройки") }
                 },
             )
         },
@@ -208,6 +196,23 @@ fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
         TabRow(selectedTabIndex = vm.galleryTab, containerColor = Color(0xFF101418)) {
             Tab(vm.galleryTab == 0, { vm.galleryTab = 0 }, text = { Text("360-фото") })
             Tab(vm.galleryTab == 1, { vm.galleryTab = 1 }, text = { Text("Туры") })
+        }
+        if (vm.crashBanner) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp).clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF4A2A2A)).padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "В прошлый раз приложение закрылось с ошибкой. Отправьте отчёт, чтобы мы её исправили.",
+                    Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(onClick = {
+                    runCatching { context.startActivity(CrashLog.shareIntent(context)) }
+                    CrashLog.markSeen(context); vm.crashBanner = false
+                }) { Text("Отправить") }
+                TextButton(onClick = { CrashLog.markSeen(context); vm.crashBanner = false }) { Text("Скрыть") }
+            }
         }
         vm.update?.let { u ->
             Row(
@@ -241,7 +246,8 @@ fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "Нажмите «Снять 360°», встаньте на одно место и медленно поворачивайтесь, " +
-                        "наводя круг на жёлтые точки. Приложение само снимет около 30 кадров и склеит их в сферу.",
+                        "наводя круг на жёлтые точки. Приложение само снимет около 30 кадров и склеит их в сферу.\n\n" +
+                        "Есть 360-камера? Добавьте её снимки из галереи кнопкой с картинкой вверху.",
                     textAlign = TextAlign.Center, color = Color(0xFFB0BEC5),
                 )
             }
@@ -277,6 +283,8 @@ fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
         )
     }
     if (newTour) NewTourDialog(onDismiss = { newTour = false }) { name -> newTour = false; vm.createTour(name) }
+    if (settings) SettingsDialog(vm) { settings = false }
+    vm.busyText?.let { BusyOverlay(it) }
 }
 
 @Composable

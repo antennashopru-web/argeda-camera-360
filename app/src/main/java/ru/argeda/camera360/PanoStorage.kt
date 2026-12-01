@@ -82,6 +82,56 @@ object PanoStorage {
         }
     }
 
+    /** Результат импорта: файл и признак, что пропорции не 2:1 (возможно, не 360-фото). */
+    data class Imported(val file: File, val notPano: Boolean)
+
+    /**
+     * Импорт 360-фото из галереи телефона (например, снятого 360-камерой Insta360, Ricoh Theta, DJI).
+     * Файл копируется в приложение. Если у 360-фото нет метаданных GPano, они добавляются —
+     * тогда соцсети и Google Фото покажут его как 360 при отправке из приложения.
+     */
+    fun importFrom(context: Context, uri: Uri): Imported {
+        val bytes = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+        val b = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, b)
+        require(b.outWidth > 0 && b.outHeight > 0) { "Этот файл не удалось прочитать как фото" }
+        val ratio = b.outWidth.toFloat() / b.outHeight
+        val notPano = ratio !in 1.9f..2.1f
+        val isJpeg = bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+        val base = displayName(context, uri)?.substringBeforeLast('.')?.replace(Regex("[^\\p{L}\\p{N}_.-]"), "_")?.take(60)
+            ?: ("IMPORT_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()))
+        var file = File(dir(context), "$base.jpg")
+        var n = 2
+        while (file.exists()) file = File(dir(context), "${base}_${n++}.jpg")
+        val out: ByteArray = when {
+            !isJpeg -> {
+                // PNG/WEBP/HEIC → JPEG
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: error("Этот файл не удалось прочитать как фото")
+                val bos = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 92, bos)
+                bmp.recycle()
+                if (notPano) bos.toByteArray() else insertXmp(bos.toByteArray(), gpanoXmp(b.outWidth, b.outHeight))
+            }
+            !notPano && !hasGpano(bytes) -> insertXmp(bytes, gpanoXmp(b.outWidth, b.outHeight))
+            else -> bytes
+        }
+        file.writeBytes(out)
+        return Imported(file, notPano)
+    }
+
+    /** Есть ли в JPEG метаданные 360 (GPano). Ищем в начале файла, где лежат APP-сегменты. */
+    fun hasGpano(jpeg: ByteArray): Boolean {
+        val head = String(jpeg, 0, minOf(jpeg.size, 256 * 1024), Charsets.ISO_8859_1)
+        return head.contains("GPano:ProjectionType") || head.contains("<GPano:ProjectionType")
+    }
+
+    private fun displayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
     fun uriFor(context: Context, file: File): Uri =
         FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
 
