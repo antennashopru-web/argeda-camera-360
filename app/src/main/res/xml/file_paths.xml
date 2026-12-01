@@ -2,4 +2,5 @@
 <paths>
     <files-path name="panos" path="panos/" />
     <cache-path name="export" path="export/" />
+    <cache-path name="update" path="update/" />
 </paths>

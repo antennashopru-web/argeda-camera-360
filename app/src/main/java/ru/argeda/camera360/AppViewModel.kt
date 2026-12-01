@@ -50,6 +50,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var busyText by mutableStateOf<String?>(null)
     var update by mutableStateOf<UpdateChecker.Update?>(null)
+
+    /** Состояние скачивания обновления внутри приложения. */
+    sealed interface UpdateState {
+        data object Idle : UpdateState
+        data class Downloading(val progress: Float) : UpdateState
+        data class Ready(val file: File) : UpdateState
+        data class Failed(val message: String) : UpdateState
+    }
+    var updateState by mutableStateOf<UpdateState>(UpdateState.Idle)
+    private var updateJob: Job? = null
+
+    fun downloadUpdate() {
+        val u = update ?: return
+        if (updateState is UpdateState.Downloading) return
+        val app = getApplication<Application>()
+        updateState = UpdateState.Downloading(0f)
+        updateJob = viewModelScope.launch {
+            try {
+                val main = android.os.Handler(android.os.Looper.getMainLooper())
+                val f = UpdateInstaller.download(app, u.apkUrl, u.version) { p -> main.post { if (updateState is UpdateState.Downloading) updateState = UpdateState.Downloading(p) } }
+                val err = withContext(Dispatchers.IO) { UpdateInstaller.verify(app, f) }
+                if (err != null) { f.delete(); updateState = UpdateState.Failed(err) }
+                else updateState = UpdateState.Ready(f)
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) { updateState = UpdateState.Idle; throw t }
+                CrashLog.record(app, "Ошибка скачивания обновления", t)
+                updateState = UpdateState.Failed("Не удалось скачать: ${t.message ?: t.javaClass.simpleName}")
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() { updateJob?.cancel(); updateState = UpdateState.Idle }
     private var updateChecked = false
 
     fun checkUpdateOnce() {
