@@ -54,6 +54,7 @@ fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
     var size by remember { mutableFloatStateOf(Settings.nadirSize(context).toFloat()) }
     var logoRev by remember { mutableIntStateOf(0) }
     var logo by remember { mutableStateOf<Bitmap?>(null) }
+    var levelOn by remember { mutableStateOf(Settings.levelEnabled(context)) }
     var reports by remember { mutableIntStateOf(CrashLog.reports(context).size) }
     LaunchedEffect(logoRev) { logo = withContext(Dispatchers.IO) { NadirLogo.load(context) } }
 
@@ -70,6 +71,17 @@ fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
         title = { Text("Настройки") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Уровень при съёмке", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Линия горизонта и шкала вверх/вниз: зелёные, когда телефон держится ровно.",
+                            style = MaterialTheme.typography.bodySmall, color = Color(0xFFB0BEC5),
+                        )
+                    }
+                    Switch(levelOn, { levelOn = it; Settings.setLevelEnabled(context, it) })
+                }
+                HorizontalDivider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Логотип на полу", style = MaterialTheme.typography.titleMedium)

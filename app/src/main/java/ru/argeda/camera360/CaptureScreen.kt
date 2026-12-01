@@ -118,6 +118,7 @@ fun CaptureScreen(
 
     /** Последнее расстояние фокусировки из кадров превью (диоптрии), для фиксации фокуса. */
     val focusState = remember { FocusState() }
+    val showLevel = remember { Settings.levelEnabled(context) }
 
     /**
      * После первого кадра фиксируем экспозицию, баланс белого и фокус —
@@ -281,6 +282,7 @@ fun CaptureScreen(
                 Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)) {
                     AndroidView({ previewView }, Modifier.fillMaxSize())
                     GuideOverlay(session, tracker, tick)
+                    if (showLevel) LevelOverlay(session, tracker, tick)
                 }
             }
 
@@ -394,4 +396,74 @@ class FocusState {
     @Volatile var distance: Float? = null
     @Volatile var manualSupported = false
     @Volatile var locked = false
+}
+
+private val LevelOk = Color(0xFF66BB6A)
+private val LevelWarn = Color(0xFFFFB74D)
+
+/**
+ * Уровень: линия горизонта через прицел (зелёная, когда телефон не наклонён вбок)
+ * и шкала справа — насколько камера выше/ниже нужного ряда точек (0°, +45°, −45°).
+ */
+@Composable
+private fun LevelOverlay(session: CaptureSession, tracker: OrientationTracker, tick: Long) {
+    if (!tracker.hasData) return
+    @Suppress("UNUSED_EXPRESSION") tick
+    val r = tracker.snapshot()
+    val roll = Level.roll(r)
+    val pitch = Level.pitch(r)
+    val next = session.nextIndex
+    val targetPitch = if (next >= 0) session.targets[next].pitchDeg else 0.0
+    val showPitch = kotlin.math.abs(targetPitch) < 80
+    val dPitch = pitch - targetPitch
+    val rollOk = roll != null && kotlin.math.abs(roll) < Level.OK_DEG
+    val pitchOk = kotlin.math.abs(dPitch) < Level.OK_DEG
+    Box(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) {
+            val cx = size.width / 2; val cy = size.height / 2
+            val ring = 34.dp.toPx() + 6.dp.toPx()
+            val half = size.width * 0.44f
+            // неподвижные метки «ровно»
+            val tick0 = 10.dp.toPx()
+            for (sx in listOf(-1f, 1f)) {
+                drawLine(Color.White.copy(alpha = 0.7f), Offset(cx + sx * (half - 14.dp.toPx()), cy - tick0), Offset(cx + sx * (half - 14.dp.toPx()), cy + tick0), 2.dp.toPx())
+            }
+            if (roll != null) {
+                val a = Math.toRadians(roll).toFloat()
+                val dx = kotlin.math.cos(a); val dy = -kotlin.math.sin(a) // горизонт на экране наклонён в другую сторону, чем телефон
+                val col = if (rollOk) LevelOk else LevelWarn
+                for (sx in listOf(-1f, 1f)) {
+                    drawLine(
+                        col, Offset(cx + sx * ring * dx, cy + sx * ring * dy), Offset(cx + sx * half * dx, cy + sx * half * dy),
+                        if (rollOk) 4.dp.toPx() else 3.dp.toPx(),
+                    )
+                }
+            }
+            if (showPitch) {
+                // вертикальная шкала справа: центр — нужный угол, пузырёк — текущий (±20°)
+                val barH = size.height * 0.36f
+                val x = size.width - 16.dp.toPx()
+                drawLine(Color.White.copy(alpha = 0.5f), Offset(x, cy - barH / 2), Offset(x, cy + barH / 2), 3.dp.toPx())
+                drawLine(Color.White, Offset(x - 9.dp.toPx(), cy), Offset(x + 9.dp.toPx(), cy), 2.dp.toPx())
+                val k = (dPitch.coerceIn(-20.0, 20.0) / 20.0).toFloat()
+                drawCircle(if (pitchOk) LevelOk else LevelWarn, 8.dp.toPx(), Offset(x, cy - k * barH / 2))
+            }
+        }
+        val rollText = roll?.let { "Наклон ${fmtDeg(it)}" } ?: "Наклон —"
+        val pitchText = if (showPitch) " · Вверх/вниз ${fmtDeg(dPitch)}" else ""
+        Text(
+            rollText + pitchText,
+            color = if (rollOk && (pitchOk || !showPitch)) LevelOk else Color.White,
+            fontSize = 13.sp,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                .background(Color(0x88000000), androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 3.dp),
+        )
+    }
+}
+
+private fun fmtDeg(v: Double): String {
+    val a = kotlin.math.abs(v)
+    val s = if (a < 0.05) "0" else String.format(java.util.Locale.US, "%.1f", a)
+    return (if (v > 0.05) "+" else if (v < -0.05) "−" else "") + s + "°"
 }

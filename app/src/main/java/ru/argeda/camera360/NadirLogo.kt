@@ -23,6 +23,10 @@ object Settings {
     fun nadirEnabled(c: Context) = prefs(c).getBoolean("nadir_on", true)
     fun setNadirEnabled(c: Context, v: Boolean) = prefs(c).edit().putBoolean("nadir_on", v).apply()
 
+    /** Уровень (горизонт и шкала вверх/вниз) на экране съёмки. */
+    fun levelEnabled(c: Context) = prefs(c).getBoolean("level_on", true)
+    fun setLevelEnabled(c: Context, v: Boolean) = prefs(c).edit().putBoolean("level_on", v).apply()
+
     /** Угловой радиус логотипа, градусы (от надира). */
     fun nadirSize(c: Context) = prefs(c).getFloat("nadir_size", NadirLogo.DEFAULT_RADIUS_DEG.toFloat()).toDouble()
     fun setNadirSize(c: Context, v: Double) = prefs(c).edit().putFloat("nadir_size", v.toFloat()).apply()

@@ -63,3 +63,23 @@ object TargetPlan {
         return list
     }
 }
+
+/** Уровень (как пузырьковый): наклон телефона вбок и угол камеры вверх/вниз. */
+object Level {
+    /**
+     * Наклон вбок, градусы: 0 — телефон стоит ровно, плюс — верх телефона наклонён вправо.
+     * null — камера смотрит почти прямо вверх или вниз, горизонт не определён.
+     */
+    fun roll(r: FloatArray): Double? {
+        // направление «вверх» мира в координатах телефона = третья строка R
+        val ux = r[6].toDouble(); val uy = r[7].toDouble(); val uz = r[8].toDouble()
+        if (kotlin.math.abs(uz) > 0.94) return null
+        return Math.toDegrees(kotlin.math.atan2(-ux, uy))
+    }
+
+    /** Угол взгляда камеры над горизонтом, градусы (плюс — вверх). */
+    fun pitch(r: FloatArray): Double = Math.toDegrees(kotlin.math.asin((-r[8]).toDouble().coerceIn(-1.0, 1.0)))
+
+    /** Допуск «ровно», градусы. */
+    const val OK_DEG = 1.5
+}
