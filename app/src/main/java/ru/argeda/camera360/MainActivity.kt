@@ -214,25 +214,7 @@ fun GalleryScreen(vm: AppViewModel, onCapture: () -> Unit) {
                 TextButton(onClick = { CrashLog.markSeen(context); vm.crashBanner = false }) { Text("Скрыть") }
             }
         }
-        vm.update?.let { u ->
-            Row(
-                Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF1E3A4C))
-                    .clickable {
-                        runCatching {
-                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u.apkUrl)))
-                        }
-                    }.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Default.Download, null, tint = Color(0xFF4FC3F7))
-                Spacer(Modifier.size(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Доступно обновление ${u.version}", color = Color.White)
-                    Text("Нажмите, чтобы скачать и установить", color = Color(0xFFB0BEC5), style = MaterialTheme.typography.bodySmall)
-                }
-                TextButton(onClick = { vm.update = null }) { Text("Позже") }
-            }
-        }
+        vm.update?.let { u -> UpdateBanner(vm, u) }
         val pad = PaddingValues(0.dp)
         if (vm.galleryTab == 1) {
             ToursTab(vm, pad)
